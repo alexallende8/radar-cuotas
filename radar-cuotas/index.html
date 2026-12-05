@@ -823,6 +823,8 @@ const madridNow = () => {
   const d = new Date();
   return {date: d.toLocaleDateString("sv-SE", {timeZone: "Europe/Madrid"}), time: d.toLocaleTimeString("en-GB", {timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hour12: false})};
 };
+/* En la ejecución nocturna (solo resultados) no se registran apuestas nuevas, solo se liquidan. */
+let NO_PLACE = false;
 function simSystem(sim, key, picker) {
   sim[key] ||= [];
   for (const d of sim[key]) {
@@ -836,6 +838,7 @@ function simSystem(sim, key, picker) {
     if (lost) { d.status = "perdida"; d.pnl = -d.stake; }
     else if (all) { d.status = "ganada"; d.pnl = Math.round(d.stake * (d.O - 1) * 100) / 100; }
   }
+  if (NO_PLACE) return;
   const now = madridNow();
   if (sim[key].some((d) => d.day === now.date)) return;
   const pick = picker(now.date);
@@ -854,6 +857,7 @@ function simFavSingles(sim) {
     const won = wonSel(b.c, r[3], r[4]);
     b.status = won ? "ganada" : "perdida"; b.result = `${r[3]}-${r[4]}`; b.pnl = won ? Math.round(b.stake * (b.o - 1) * 100) / 100 : -b.stake;
   }
+  if (NO_PLACE) return;
   const now = madridNow();
   for (const a of A.filter((x) => x.ok)) {
     if (a.f.date < now.date || (a.f.date === now.date && a.f.time && a.f.time <= now.time)) continue;
@@ -907,6 +911,7 @@ function simStats(sim) {
           clv: (() => { const v = st.map((b) => clvOf(b, b.o)).filter((x) => x != null); return {mean: meanOrNull(v), n: v.length}; })()};
 }
 function simPlace(sim) {
+  if (NO_PLACE) return;
   const now = madridNow(), stt = simStats(sim);
   let open = stt.open;
   for (const {a, s} of valuePicks()) {
@@ -1547,6 +1552,31 @@ function teamBlock(name, T, conv) {
    <div class="muted">Últimos: ${g.slice().reverse().map((x) => `${x.v === "C" ? "vs" : "en"} ${esc(x.op)} ${x.gf}-${x.ga}`).join(" · ")}</div></div>`;
 }
 
+/* Resumen del partido: la apuesta más probable, la mejor pagada y la que tiene valor */
+function matchBest(a) {
+  const pool = a.sels.filter((x) => ["1X2", "Doble", "Goles", "Ambos", "Equipo"].includes(x.grp) && !["O05", "U45", "LO05", "VO05"].includes(x.c) && x.p < 0.95);
+  const withOdds = pool.filter((x) => x.o && x.o >= 1.15);
+  const probable = (withOdds.length ? withOdds : pool).slice().sort((x, y) => y.p - x.p)[0];
+  const pagada = withOdds.filter((x) => x.p >= 0.3).sort((x, y) => y.ev - x.ev)[0];
+  const valor = a.sels.filter((x) => x.verdict === "valor").sort((x, y) => y.ev - x.ev)[0];
+  return {probable, pagada, valor};
+}
+function matchBestCard(a) {
+  const {probable, pagada, valor} = matchBest(a), f = a.f;
+  const row = (icon, title, x, note) => {
+    if (!x) return "";
+    const on = S.mine.some((b) => b.tipo === "virtual" && b.fid === f.id && b.c === x.c);
+    return `<div class="mk"><div class="muted">${icon} ${title}</div>
+     <div class="row"><b>${esc(x.label)}</b><b style="font-size:18px">${x.o ? num(x.o) : "≥ " + num(x.minO)}</b></div>
+     <div class="muted">Probabilidad ${pct(x.p)} · ${x.o ? `cuota justa ${num(x.fair)} · <span class="${cls(x.ev)}">EV ${spct(x.ev)}</span>` : `sin cuota en los datos: solo interesa a partir de ${num(x.minO)}`}${note ? " · " + note : ""}</div>
+     <div class="btns">${x.o ? (on ? `<span class="tag ok">En tu banca virtual</span>` : `<button class="primary" data-quick="${esc(f.id)}|${x.c}|${x.o}">Apostar ${num(+QUICK.stake || 0)} € (virtual)</button>`) : ""}<button data-combo="${esc(f.id)}|${x.c}">+ Combinada</button></div></div>`;
+  };
+  return `<h2>Lo que destaca de este partido</h2><div class="card">
+   ${row("🎯", "La más probable", probable, probable && probable.o && probable.ev < -0.03 ? "muy probable, pero mal pagada" : "")}
+   ${pagada && (!probable || pagada.c !== probable.c) ? row("💰", "La mejor pagada para su probabilidad", pagada, pagada.ev >= -0.02 ? "casi justa o mejor" : "") : ""}
+   ${valor ? row("✅", "Con valor (la cuota paga más de lo que vale)", valor, "") : `<div class="muted" style="margin-top:6px">✅ Ninguna selección tiene valor en este partido con las cuotas actuales.</div>`}
+   <p class="muted">La más probable no es necesariamente la mejor apuesta: lo que decide a la larga es si la cuota paga más de lo que vale.</p></div>`;
+}
 function vEuroDetail(a) {
   const f = a.f, F = a.form;
   const block = (t) => `<div class="mk"><b>${esc(t.name)}</b>
@@ -1558,6 +1588,7 @@ function vEuroDetail(a) {
    <div class="bar3"><i style="width:${a.Pa.H * 100}%"></i><i style="width:${a.Pa.D * 100}%"></i><i style="width:${a.Pa.A * 100}%"></i></div>
    <div class="legend"><span>Local ${pct(a.Pa.H)}</span><span>Empate ${pct(a.Pa.D)}</span><span>Visitante ${pct(a.Pa.A)}</span></div>
    <div class="muted" style="margin-top:6px">Probabilidades del mercado sin margen. Goles esperados ${num(a.lam, 2)} – ${num(a.mu, 2)}.</div></div>
+   ${matchBestCard(a)}
    <h2>Forma: liga y Europa</h2><div class="card">${block(F.home)}${block(F.away)}
    ${F.items.length ? `<div>${F.items.map((x) => `<span class="tag warn">${esc(x.txt)}</span>`).join("")}</div>` : ""}</div>`;
   h += `<h2>Mercados</h2><div class="card">` + a.sels.filter((x) => ["1X2", "Doble", "Goles", "Ambos"].includes(x.grp) && !["O05", "U45", "O45"].includes(x.c)).map((x) => `<div class="mk"><div class="row"><b>${esc(x.label)}</b>${verdTag(x.verdict)}</div>
@@ -1579,6 +1610,7 @@ function vDetail(id) {
    <div class="legend"><span>Local ${pct(a.Pa.H)}</span><span>Empate ${pct(a.Pa.D)}</span><span>Visitante ${pct(a.Pa.A)}</span></div>
    <div class="muted" style="margin-top:6px">Goles esperados: ${num(a.lam, 2)} – ${num(a.mu, 2)}. ${a.Pk ? `Se combina el modelo (peso ${pct(S.settings.w)}) con el mercado sin margen.` : "Sin cuotas de referencia: solo modelo, más incertidumbre."}</div>
    <div style="margin-top:8px">${tot.map((v, i) => `<div class="row" style="font-size:12.5px"><span style="width:34px">${i === 7 ? "7+" : i} g</span><span style="flex:1;margin:0 8px"><i style="display:block;height:9px;border-radius:3px;background:var(--brand);width:${(v / mx) * 100}%"></i></span><span>${pct(v)}</span></div>`).join("")}</div></div>`;
+  h += matchBestCard(a);
   const tb = a.lm.table, rec = (o) => `${o.g}-${o.e}-${o.p} · ${o.gf}:${o.gc}`, ppg = (o) => o.pj ? num(o.pts / o.pj) : "—";
   if (a.rh && a.ra) h += `<h2>Clasificación y casa / fuera</h2><div class="card"><div class="scroll"><table>
    <tr><th></th><th>Pos.</th><th>Pts</th><th>PJ</th><th>En casa (G-E-P · goles)</th><th>Pts/p casa</th><th>Fuera</th><th>Pts/p fuera</th></tr>
