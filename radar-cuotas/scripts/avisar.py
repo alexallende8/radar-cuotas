@@ -112,7 +112,12 @@ def main() -> int:
     sim_p, feed_p = ROOT / "datos" / "simulador.json", ROOT / "datos" / "datos.json"
     sim = json.loads(sim_p.read_text(encoding="utf-8")) if sim_p.exists() else {}
     feed = json.loads(feed_p.read_text(encoding="utf-8")) if feed_p.exists() else {}
-    subject, html = build(sim, feed, datetime.now(MADRID))
+    now = datetime.now(MADRID)
+    marker = ROOT / "datos" / "ultimo_correo.txt"
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and marker.exists() and marker.read_text().strip() == now.strftime("%Y-%m-%d"):
+        print("El correo de hoy ya se envió: no se repite.")
+        return 0
+    subject, html = build(sim, feed, now)
     if not user or not pwd:
         print("Sin GMAIL_USER / GMAIL_APP_PASSWORD: no se envía correo.\n" + subject)
         return 0
@@ -123,6 +128,7 @@ def main() -> int:
         s.login(user, pwd)
         s.sendmail(user, to, msg.as_string())
     print(f"Correo enviado a {', '.join(to)}: {subject}")
+    marker.write_text(now.strftime("%Y-%m-%d"))
     return 0
 
 

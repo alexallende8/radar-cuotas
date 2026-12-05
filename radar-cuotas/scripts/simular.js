@@ -13,6 +13,7 @@ const code = scripts[scripts.length - 1];
 const ctx = vm.createContext({console, Intl, Date, Math, JSON});
 vm.runInContext(code + "\n;globalThis.__api = {S, BUILTIN, applyFeed, recompute, simStats, newSim};", ctx);
 const api = ctx.__api;
+if (process.env.SOLO_RESULTADOS) vm.runInContext("NO_PLACE = true;", ctx);   // noche: solo liquidar
 const S = api.S;
 
 const feedPath = path.join(ROOT, "datos", "datos.json");
